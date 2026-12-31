@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 
 type Provider = "claude_cli" | "copilot_cli" | "gemini";
 type Agent = { id: string; name: string; role: string; provider: Provider; model: string; uses_ai: boolean };
+type ModelList = { loading: boolean; models: string[]; error: string | null };
+const PROVIDER_PATH: Record<Provider, string> = { claude_cli: "claude", copilot_cli: "copilot", gemini: "gemini" };
 function valid(value: unknown): value is Agent {
   if (!value || typeof value !== "object") return false;
   const a = value as Record<string, unknown>;
@@ -16,6 +18,7 @@ export function AgentModels() {
   const [agents, setAgents] = useState<Agent[]>([]);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [modelLists, setModelLists] = useState<Partial<Record<Provider, ModelList>>>({});
   useEffect(() => {
     const controller = new AbortController();
     void fetch("/api/team/agents", { cache: "no-store", signal: controller.signal }).then(async (response) => {
@@ -28,6 +31,27 @@ export function AgentModels() {
 
   function update(id: string, patch: Partial<Agent>) {
     setAgents((current) => current.map((a) => a.id === id ? { ...a, ...patch } : a));
+  }
+  async function loadModels(provider: Provider) {
+    setModelLists((current) => ({ ...current, [provider]: { loading: true, models: [], error: null } }));
+    try {
+      const response = await fetch(`/api/providers?provider=${PROVIDER_PATH[provider]}`, { cache: "no-store" });
+      const data: unknown = await response.json();
+      if (!response.ok || !data || typeof data !== "object" || !("models" in data) ||
+          !Array.isArray(data.models) || !data.models.every((model: unknown) => typeof model === "string")) {
+        const detail = data && typeof data === "object" && "detail" in data ? data.detail
+          : data && typeof data === "object" && "error" in data ? data.error : null;
+        throw new Error(typeof detail === "string" ? detail : "Could not load models.");
+      }
+      const models = data.models.filter((model: unknown): model is string => typeof model === "string" &&
+        /^[a-z0-9][a-z0-9.-]{1,40}$/.test(model) &&
+        (provider !== "gemini" || model.startsWith("gemini-")));
+      setModelLists((current) => ({ ...current, [provider]: { loading: false, models, error: null } }));
+    } catch (error) {
+      setModelLists((current) => ({ ...current, [provider]: {
+        loading: false, models: [], error: error instanceof Error ? error.message : "Could not load models.",
+      } }));
+    }
   }
   async function save(agent: Agent) {
     setBusy(true); setNotice("");
@@ -51,10 +75,19 @@ export function AgentModels() {
     <p className="research-limitation">Gemini charges are not reported by its API and are excluded from the dollar budget. Calls still count toward the run&apos;s call limit; check Google billing.</p>
     <div className="provider-agent-grid">{agents.map((agent) => <form key={agent.id} className="provider-agent" onSubmit={(event) => { event.preventDefault(); void save(agent); }}>
       <strong>{agent.name} <small>· {agent.role}</small></strong>
-      <label>Provider<select value={agent.provider} onChange={(event) => update(agent.id, { provider: event.target.value as Provider, model: "" })}>
+      <label>Provider<select value={agent.provider} onChange={(event) => {
+        const provider = event.target.value as Provider;
+        update(agent.id, { provider, model: provider === "copilot_cli" ? "auto" : "" });
+        if (!modelLists[provider] || modelLists[provider]?.error) void loadModels(provider);
+      }}>
         <option value="claude_cli">Claude CLI</option><option value="copilot_cli">Copilot CLI</option><option value="gemini">Gemini</option>
       </select></label>
-      <label>Model ID<input required maxLength={41} value={agent.model} onChange={(event) => update(agent.id, { model: event.target.value })} placeholder="Choose from the provider model list" /></label>
+      <label>Model ID<input required maxLength={41} list={`models-${agent.id}`} value={agent.model}
+        onChange={(event) => update(agent.id, { model: event.target.value })} placeholder="Choose or enter a model ID" /></label>
+      <datalist id={`models-${agent.id}`}>{modelLists[agent.provider]?.models.map((model) => <option key={model} value={model} />)}</datalist>
+      {!agent.model.trim() && <small>Choose or enter a model ID to enable Save selection.</small>}
+      {modelLists[agent.provider]?.loading && <small role="status">Loading available models…</small>}
+      {modelLists[agent.provider]?.error && <small role="status">{modelLists[agent.provider]?.error} Enter a model ID manually or check the provider connection above.</small>}
       <button className="office-ghost" type="submit" disabled={busy || !agent.model.trim()}>Save selection</button>
     </form>)}</div>
     {notice && <p role="status">{notice}</p>}
