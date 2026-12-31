@@ -139,6 +139,21 @@ class AgentModel(BaseModel):
     model: str = Field(min_length=1, max_length=41)
 
 
+@router.post("/team/agents/{agent_id}/model/test")
+async def test_agent_model(agent_id: str, body: AgentModel, user: User, request: Request) -> dict:
+    """One tiny real call with the chosen model, so quota and access problems show before a cycle does."""
+    if agent_id not in af.AI_AGENTS:
+        raise HTTPException(status_code=404, detail="This agent does not use an AI model.")
+    try:
+        result = await request.app.state.ai.complete(
+            provider=body.provider, model=body.model, system="Reply with the single word OK.", prompt="ping",
+            **({"user_id": authenticated_user_id(user)} if body.provider == "gemini" else {}),
+        )
+    except ProviderError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    return {"model": result.model or body.model}
+
+
 @router.post("/team/agents/{agent_id}/model")
 async def change_agent_model(agent_id: str, body: AgentModel, user: User) -> dict:
     if agent_id not in af.AI_AGENTS:

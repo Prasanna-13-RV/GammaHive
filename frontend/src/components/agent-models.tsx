@@ -19,6 +19,7 @@ export function AgentModels() {
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [modelLists, setModelLists] = useState<Partial<Record<Provider, ModelList>>>({});
+  const [checks, setChecks] = useState<Partial<Record<string, string>>>({});
   useEffect(() => {
     const controller = new AbortController();
     void fetch("/api/team/agents", { cache: "no-store", signal: controller.signal }).then(async (response) => {
@@ -31,6 +32,23 @@ export function AgentModels() {
 
   function update(id: string, patch: Partial<Agent>) {
     setAgents((current) => current.map((a) => a.id === id ? { ...a, ...patch } : a));
+    setChecks((current) => ({ ...current, [id]: undefined }));
+  }
+  async function check(agent: Agent) {
+    setBusy(true);
+    setChecks((current) => ({ ...current, [agent.id]: "Checking…" }));
+    let message = "Could not check the connection.";
+    try {
+      const response = await fetch(`/api/team/agents/${agent.id}/model/test`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider: agent.provider, model: agent.model }),
+      });
+      const data: unknown = await response.json();
+      if (response.ok) message = `Connected. ${agent.model} replied.`;
+      else if (data && typeof data === "object" && "detail" in data && typeof data.detail === "string") message = data.detail;
+    } catch { /* keep the default message */ }
+    setChecks((current) => ({ ...current, [agent.id]: message }));
+    setBusy(false);
   }
   async function loadModels(provider: Provider) {
     setModelLists((current) => ({ ...current, [provider]: { loading: true, models: [], error: null } }));
@@ -88,6 +106,8 @@ export function AgentModels() {
       {!agent.model.trim() && <small>Choose or enter a model ID to enable Save selection.</small>}
       {modelLists[agent.provider]?.loading && <small role="status">Loading available models…</small>}
       {modelLists[agent.provider]?.error && <small role="status">{modelLists[agent.provider]?.error} Enter a model ID manually or check the provider connection above.</small>}
+      <button className="office-ghost" type="button" disabled={busy || !agent.model.trim()} onClick={() => void check(agent)}>Check connection</button>
+      {checks[agent.id] && <small role="status">{checks[agent.id]}</small>}
       <button className="office-ghost" type="submit" disabled={busy || !agent.model.trim()}>Save selection</button>
     </form>)}</div>
     {notice && <p role="status">{notice}</p>}

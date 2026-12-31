@@ -15,6 +15,9 @@ from app.integrations import gemini_credentials
 from starlette.concurrency import run_in_threadpool
 
 MAX_TEXT_LENGTH = 100_000
+# Google returns 5xx when a model is briefly overloaded; 429 (quota) is deliberately not retried.
+RETRY = types.HttpRetryOptions(attempts=4, initial_delay=2, max_delay=8, http_status_codes=[500, 502, 503, 504])
+CONNECT_ERROR = "Could not connect to Gemini. Check the backend's network, proxy or TLS certificates."
 
 
 class GeminiProvider(AIProvider):
@@ -37,6 +40,8 @@ class GeminiProvider(AIProvider):
             raise ProviderError("Gemini model discovery timed out.") from error
         except errors.APIError as error:
             raise ProviderError(f"Gemini returned HTTP {error.code}.") from error
+        except httpx.ConnectError as error:
+            raise ProviderError(CONNECT_ERROR) from error
         except httpx.HTTPError as error:
             raise ProviderError("Gemini is unavailable.") from error
 
@@ -48,6 +53,7 @@ class GeminiProvider(AIProvider):
             response_schema=schema,
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
             system_instruction=system,
+            http_options=types.HttpOptions(retry_options=RETRY),
         )
         try:
             async with self._limit, asyncio.timeout(60):
@@ -58,7 +64,10 @@ class GeminiProvider(AIProvider):
         except TimeoutError as error:
             raise ProviderError("Gemini generation timed out.") from error
         except errors.APIError as error:
-            raise ProviderError(f"Gemini returned HTTP {error.code}.") from error
+            hint = " Quota or rate limit reached for this model; try a Flash-Lite model or check Google AI Studio." if error.code == 429 else ""
+            raise ProviderError(f"Gemini returned HTTP {error.code}.{hint}") from error
+        except httpx.ConnectError as error:
+            raise ProviderError(CONNECT_ERROR) from error
         except httpx.HTTPError as error:
             raise ProviderError("Gemini is unavailable.") from error
         except ValueError as error:

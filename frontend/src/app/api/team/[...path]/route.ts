@@ -9,7 +9,7 @@ const ID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 // Only these backend paths are reachable through this proxy.
 const ALLOWED = new RegExp(
   "^(" +
-    "agents|agents/import|agents/[a-z]{3,12}/(export|reset|name|model)|market-review|export|proposals|proposals/" + ID + "/(approve|reject)" +
+    "agents|agents/import|agents/[a-z]{3,12}/(export|reset|name|model|model/test)|market-review|export|proposals|proposals/" + ID + "/(approve|reject)" +
     "|sessions|sessions/" + ID + "|sessions/" + ID + "/(events|paper|pause|resume|stop|run-now|edit)|goals/(research|start)|advisor/(review|learn)|usage|telemetry" +
   ")$",
 );

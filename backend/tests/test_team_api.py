@@ -5,6 +5,8 @@ from uuid import UUID, uuid4
 from fastapi.testclient import TestClient
 from sqlalchemy.exc import OperationalError
 
+from app.ai.claude_cli import CLIResult
+from app.ai.providers import ProviderError
 from app.core.auth import AuthenticatedUser, get_current_user
 from app.main import app
 from app.team import agent_files as af
@@ -133,6 +135,32 @@ def test_edit_detects_active_cycle_and_changed_status(monkeypatch) -> None:
         assert c.post(f"/api/v1/sessions/{sid}/edit", json=edit).status_code == 409
     finally:
         app.state.runner = runner
+        c.__exit__(None, None, None)
+        app.dependency_overrides.clear()
+
+
+def test_agent_model_check_calls_the_chosen_model_without_saving_it(monkeypatch) -> None:
+    c, _ = client_for(monkeypatch)
+    calls = []
+
+    class AI:
+        async def complete(self, **kwargs):
+            calls.append(kwargs)
+            if kwargs["model"] == "gemini-limited":
+                raise ProviderError("Gemini returned HTTP 429.")
+            return CLIResult(text="OK", cost_usd=0.0, input_tokens=1, output_tokens=1, duration_ms=1, model=kwargs["model"])
+
+    try:
+        app.state.ai = AI()
+        url = "/api/v1/team/agents/reviewer/model/test"
+        assert c.post(url, json={"provider": "gemini", "model": "gemini-ok"}).json() == {"model": "gemini-ok"}
+        assert calls[0]["user_id"] is not None
+        limited = c.post(url, json={"provider": "gemini", "model": "gemini-limited"})
+        assert (limited.status_code, limited.json()["detail"]) == (503, "Gemini returned HTTP 429.")
+        assert c.post("/api/v1/team/agents/risk/model/test", json={"provider": "gemini", "model": "gemini-ok"}).status_code == 404
+        reviewer = next(a for a in c.get("/api/v1/team/agents").json() if a["id"] == "reviewer")
+        assert reviewer["provider"] == "claude_cli"
+    finally:
         c.__exit__(None, None, None)
         app.dependency_overrides.clear()
 
